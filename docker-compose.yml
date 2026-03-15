@@ -1,0 +1,73 @@
+services:
+  nextgenimob-api:
+    build: ./backend
+    ports: ["8000:8000"]
+    depends_on:
+      nextgenimob-db:
+        condition: service_healthy
+      nextgenimob-redis:
+        condition: service_started
+    env_file: .env
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  nextgenimob-worker:
+    build: ./backend
+    command: celery -A app.workers.celery_app worker --loglevel=info --concurrency=4
+    depends_on:
+      - nextgenimob-db
+      - nextgenimob-redis
+    env_file: .env
+
+  nextgenimob-beat:
+    build: ./backend
+    command: celery -A app.workers.celery_app beat --loglevel=info
+    depends_on:
+      - nextgenimob-redis
+    env_file: .env
+
+  nextgenimob-db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: nextgenimob
+      POSTGRES_USER: nextgenimob
+      POSTGRES_PASSWORD: changeme
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nextgenimob -d nextgenimob"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  nextgenimob-redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports: ["6379:6379"]
+
+  nextgenimob-nginx:
+    image: nginx:alpine
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - nextgenimob-api
+
+  gamconversao:
+    image: gamconversao:latest
+    ports: ["8001:8001"]
+    env_file: .env
+    profiles:
+      - external
+
+volumes:
+  postgres_data: {}
+  redis_data: {}

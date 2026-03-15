@@ -1,0 +1,51 @@
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.next/
+out/
+
+# Expo / React Native
+.expo/
+ios/Pods/
+android/.gradle/
+android/app/build/
+*.jks
+*.keystore
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Chaves e segredos (nunca commitar)
+*.pem
+*.key
+
+# Misc
+coverage/
+*.egg-info/
+.eggs/

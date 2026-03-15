@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "nextgenimob-mobile",
+    "slug": "nextgenimob-mobile",
+    "version": "0.1.0",
+    "scheme": "nextgenimob",
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ],
+    "plugins": [
+      "expo-dev-client",
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#1a56db",
+          "androidMode": "default",
+          "androidCollapsedTitle": "NextGen Imob"
+        }
+      ],
+      [
+        "expo-av",
+        {
+          "microphonePermission": "Necessário para gravar notas de voz dos atendimentos."
+        }
+      ]
+    ],
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "cda6fd12-fd73-438d-8dd4-ea5e98b2f7aa"
+      }
+    },
+    "android": {
+      "package": "com.nextgenimob.mobile"
+    }
+  }
+}
