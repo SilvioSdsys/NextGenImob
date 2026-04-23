@@ -11,7 +11,7 @@ import {
 } from "@dnd-kit/core";
 import { useState, useCallback, useMemo, useRef } from "react";
 import type { LeadStage } from "../../types/leads";
-import { STAGE_ORDER, ALLOWED_TRANSITIONS, STAGE_CONFIG } from "../../types/leads";
+import { ALLOWED_TRANSITIONS, STAGE_CONFIG } from "../../types/leads";
 import { isStageTransitionAllowed } from "../../lib/leads-utils";
 import { useLeadsStore } from "../../store/leads";
 import { useLeadMutations, leadToast } from "../../hooks/useLeadMutations";
@@ -24,6 +24,19 @@ interface LeadKanbanBoardProps {
   onToast?: (msg: string, type?: "success" | "error") => void;
   onLeadMoved?: () => void;
 }
+
+// Board do Pipeline (8 colunas). Mantém "visiting" no domínio/tipos,
+// mas não exibe como coluna no kanban conforme UX esperada.
+const PIPELINE_STAGE_ORDER: LeadStage[] = [
+  "new",
+  "contacted",
+  "qualified",
+  "visit_scheduled",
+  "proposal",
+  "negotiating",
+  "won",
+  "lost",
+];
 
 export function LeadKanbanBoard({ onToast, onLeadMoved }: LeadKanbanBoardProps) {
   const leadsByStage = useLeadsStore((s) => s.leadsByStage);
@@ -59,7 +72,7 @@ export function LeadKanbanBoard({ onToast, onLeadMoved }: LeadKanbanBoardProps) 
   const resolveToStage = useCallback(
     (overId: string | number): LeadStage | undefined => {
       const idStr = String(overId);
-      if (STAGE_ORDER.includes(idStr as LeadStage)) return idStr as LeadStage;
+      if (PIPELINE_STAGE_ORDER.includes(idStr as LeadStage)) return idStr as LeadStage;
       const match = idStr.match(/^lead-(.+)$/);
       if (match) {
         const leadId = match[1];
@@ -86,15 +99,17 @@ export function LeadKanbanBoard({ onToast, onLeadMoved }: LeadKanbanBoardProps) 
       if (!toStage || toStage === fromStage) return;
       if (fromStage === "won" || fromStage === "lost") return;
       if (!isStageTransitionAllowed(fromStage, toStage)) {
-        const fromLabel = STAGE_CONFIG[fromStage]?.label ?? fromStage;
-        const toLabel = STAGE_CONFIG[toStage]?.label ?? toStage;
-        leadToast(`Não é possível mover de "${fromLabel}" para "${toLabel}"`, "error");
+        leadToast(
+          `Não é possível mover de "${STAGE_CONFIG[fromStage].label}" para "${STAGE_CONFIG[toStage].label}"`,
+          "error"
+        );
         return;
       }
       if (!ALLOWED_TRANSITIONS[fromStage]?.includes(toStage)) {
-        const fromLabel = STAGE_CONFIG[fromStage]?.label ?? fromStage;
-        const toLabel = STAGE_CONFIG[toStage]?.label ?? toStage;
-        leadToast(`Não é possível mover de "${fromLabel}" para "${toLabel}"`, "error");
+        leadToast(
+          `Não é possível mover de "${STAGE_CONFIG[fromStage].label}" para "${STAGE_CONFIG[toStage].label}"`,
+          "error"
+        );
         return;
       }
       updateStage(lead.id, fromStage, toStage)
@@ -119,8 +134,10 @@ export function LeadKanbanBoard({ onToast, onLeadMoved }: LeadKanbanBoardProps) 
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div className="flex gap-3 overflow-x-auto pb-2" style={{ minWidth: "max-content" }}>
-        {STAGE_ORDER.map((stage) => (
+      <div
+        className="flex h-full w-full gap-3 overflow-x-auto overflow-y-hidden pb-2 [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-gray-300 hover:[&::-webkit-scrollbar-thumb]:bg-gray-400"
+      >
+        {PIPELINE_STAGE_ORDER.map((stage) => (
           <LeadKanbanColumn
             key={stage}
             stage={stage}

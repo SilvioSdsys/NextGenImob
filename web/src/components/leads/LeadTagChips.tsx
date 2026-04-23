@@ -15,7 +15,7 @@ export function LeadTagChips({ tags, max = 3 }: LeadTagChipsProps) {
       {show.map((tag) => (
         <span
           key={tag}
-          className={`inline rounded px-1.5 py-0.5 text-xs font-medium ${tagColor(tag)}`}
+          className={`inline max-w-[80px] truncate rounded px-1.5 py-0.5 text-xs font-medium ${tagColor(tag)}`}
         >
           #{tag}
         </span>

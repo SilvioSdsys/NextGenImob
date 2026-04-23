@@ -9,7 +9,7 @@ interface ScoreBadgeProps {
 
 const EMOJI: Record<ScoreLabel, string> = {
   hot: "🔥",
-  warm: "☀️",
+  warm: "🌤️",
   cold: "❄️",
 };
 

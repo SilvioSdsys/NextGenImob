@@ -53,7 +53,7 @@ class LeadInteraction(Base):
     user_id: Mapped[int] = mapped_column(Integer, nullable=False)
     channel: Mapped[InteractionTypeEnum] = mapped_column(_CHANNEL_ENUM, nullable=False)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)
-    audio_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    audio_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     transcription_status: Mapped[TranscriptionStatusEnum | None] = mapped_column(_TRANSCRIPTION_ENUM, nullable=True)
     transcription_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)

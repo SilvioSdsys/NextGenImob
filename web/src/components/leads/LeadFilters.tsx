@@ -1,8 +1,24 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Search, X } from "lucide-react";
 import { useAuthStore } from "../../store/auth";
 import type { LeadFiltersState, LeadStage, LeadSource, ScoreLabel } from "../../types/leads";
 import { STAGE_CONFIG, SOURCE_LABELS, SCORE_CONFIG } from "../../types/leads";
+import { OwnerFilter } from "./OwnerFilter";
+
+/** Filtro por responsável: só Gerente e Admin (corretor não vê — backend já restringe por owner). */
+function canShowOwnerPipelineFilter(
+  roles: string[] | undefined,
+  hasReassignPermission: boolean
+): boolean {
+  const r = roles ?? [];
+  if (r.length > 0 && r.every((role) => role === "broker")) {
+    return false;
+  }
+  return (
+    r.some((role) => ["admin", "manager", "super_admin"].includes(role)) ||
+    (r.length === 0 && hasReassignPermission)
+  );
+}
 
 interface LeadFiltersProps {
   filters: LeadFiltersState;
@@ -24,7 +40,12 @@ export function LeadFilters({
   page,
 }: LeadFiltersProps) {
   const [searchInput, setSearchInput] = useState(filters.search);
-  const canSeeOwnerFilter = useAuthStore((s) => s.hasPermission?.("leads:reassign") ?? false);
+  const userRoles = useAuthStore((s) => s.user?.roles);
+  const hasReassignPermission = useAuthStore((s) => s.hasPermission("leads:reassign"));
+  const canSeeOwnerFilter = useMemo(
+    () => canShowOwnerPipelineFilter(userRoles, hasReassignPermission),
+    [userRoles, hasReassignPermission]
+  );
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -105,7 +126,7 @@ export function LeadFilters({
           value={filters.stage[0] ?? ""}
           onChange={(e) => setFilter("stage", e.target.value ? [e.target.value as LeadStage] : [])}
         >
-          <option value="">Stage</option>
+          <option value="">Etapa</option>
           {(Object.entries(STAGE_CONFIG) as [LeadStage, typeof STAGE_CONFIG.new][]).map(([k, v]) => (
             <option key={k} value={k}>{v.label}</option>
           ))}
@@ -131,12 +152,10 @@ export function LeadFilters({
           ))}
         </select>
         {canSeeOwnerFilter && (
-          <input
-            type="number"
-            placeholder="Responsável ID"
-            style={{ ...inputBaseStyle, width: 112 }}
-            value={filters.owner_id ?? ""}
-            onChange={(e) => setFilter("owner_id", e.target.value ? parseInt(e.target.value, 10) : null)}
+          <OwnerFilter
+            value={filters.owner_id}
+            onChange={(id) => setFilter("owner_id", id)}
+            inputBaseStyle={inputBaseStyle}
           />
         )}
         {hasActiveFilters && (

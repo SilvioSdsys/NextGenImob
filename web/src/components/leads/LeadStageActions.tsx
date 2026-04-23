@@ -46,9 +46,16 @@ export function LeadStageActions({ lead, onStageChange, onReassign, loading }: L
         </Button>
       )}
       {stage === "visit_scheduled" && (
-        <Button size="sm" onClick={() => onStageChange("proposal")} disabled={loading}>
-          📋 Gerar Proposta
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => onStageChange("visiting")}
+            disabled={loading}
+          >
+            🏠 Em visita
+          </Button>
+        </>
       )}
       {stage === "proposal" && (
         <Button size="sm" onClick={() => onStageChange("negotiating")} disabled={loading}>

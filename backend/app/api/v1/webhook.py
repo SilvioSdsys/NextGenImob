@@ -2,6 +2,10 @@
 Router do webhook de leads: POST /leads/webhook/{development_id}.
 Endpoint público (sem JWT), protegido por HMAC e rate limit.
 """
+
+# TODO: Vol. 6, Seção 3.4 — complementar com slowapi (ex.: 100 req/min por development_id)
+# além do rate limit Redis atual, se necessário para edge cases.
+
 import asyncio
 import logging
 
@@ -45,6 +49,8 @@ async def receive_webhook(
     raw_body = await request.body()
     signature = request.headers.get("X-Hub-Signature-256", "")
     content_type = request.headers.get("content-type", "application/json") or "application/json"
+    client_host = request.client.host if request.client else None
+    user_agent = request.headers.get("user-agent")
 
     try:
         result = await asyncio.to_thread(
@@ -53,6 +59,8 @@ async def receive_webhook(
             raw_body=raw_body,
             signature_header=signature,
             content_type=content_type,
+            request_ip=client_host,
+            user_agent=user_agent,
         )
     except ValidationError as ve:
         errors = ve.errors()

@@ -1,6 +1,7 @@
 # FastAPI 0.115+
 fastapi>=0.115.0,<0.116
 uvicorn[standard]>=0.32.0
+python-multipart>=0.0.9
 
 # SQLAlchemy 2.0 + drivers
 sqlalchemy[asyncio]>=2.0.0
@@ -34,3 +35,25 @@ phonenumbers>=8.13.0
 # Pydantic (email-validator para EmailStr nos schemas)
 pydantic>=2.0.0
 email-validator>=2.0.0
+
+# Inventário (importação Excel — Prompt 2-B)
+openpyxl>=3.1.2
+
+# Contrato PDF (Prompt 3-B)
+python-docx>=1.0.0
+reportlab>=4.0.0
+
+# Billing / Stripe webhook (Prompt 0-C) — opcional em dev sem STRIPE_WEBHOOK_SECRET
+stripe>=8.0.0,<12
+
+# Lead scoring preditivo (Prompt 6-A)
+scikit-learn>=1.4.0
+joblib>=1.3.0
+numpy>=1.26.0
+
+# OpenAI — sentimento e auditoria (Prompt 6-B)
+openai>=1.40.0
+
+# Forecasting / analytics (Prompt 6-C — Prophet opcional, regressão linear como fallback)
+pandas>=2.0.0
+# prophet>=1.1.0  # descomente se quiser previsão Prophet (Windows tem wheel; CI sem C++ pode falhar)

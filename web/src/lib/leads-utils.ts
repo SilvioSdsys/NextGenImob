@@ -1,6 +1,6 @@
 import { formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import type { Lead, LeadStage } from "../types/leads";
+import { ALLOWED_TRANSITIONS, type Lead, type LeadStage } from "../types/leads";
 
 export function formatRelativeTime(isoDate: string): string {
   try {
@@ -40,17 +40,7 @@ export function isLeadOverdue(lead: Lead, hours: number = 24): boolean {
 }
 
 export function isStageTransitionAllowed(from: LeadStage, to: LeadStage): boolean {
-  const allowed: Record<LeadStage, LeadStage[]> = {
-    new: ["contacted", "lost"],
-    contacted: ["qualified", "lost"],
-    qualified: ["visit_scheduled", "lost"],
-    visit_scheduled: ["proposal", "lost"],
-    proposal: ["negotiating", "lost"],
-    negotiating: ["won", "lost"],
-    won: [],
-    lost: [],
-  };
-  return allowed[from]?.includes(to) ?? false;
+  return ALLOWED_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
 const TAG_COLORS = [

@@ -2,7 +2,7 @@
 import re
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
@@ -13,6 +13,7 @@ class LeadStage(str, Enum):
     contacted = "contacted"
     qualified = "qualified"
     visit_scheduled = "visit_scheduled"
+    visiting = "visiting"
     proposal = "proposal"
     negotiating = "negotiating"
     won = "won"
@@ -36,6 +37,7 @@ class ScoreLabel(str, Enum):
     cold = "cold"
     warm = "warm"
     hot = "hot"
+    urgent = "urgent"
 
 
 # ─── Lead Create / Update ───────────────────────────────────────────────────
@@ -122,6 +124,7 @@ class LeadResponse(BaseModel):
     source: LeadSource
     stage: LeadStage
     owner_id: Optional[int] = None
+    owner_name: Optional[str] = None
     development_id: Optional[int] = None
     score: Optional[int] = None
     score_label: Optional[ScoreLabel] = None
@@ -130,6 +133,7 @@ class LeadResponse(BaseModel):
     investor: bool
     last_contact_at: Optional[datetime] = None
     created_at: datetime
+    latest_sentiment: Optional[str] = None
 
 
 class LeadInteractionResponse(BaseModel):
@@ -176,3 +180,16 @@ class InteractionCreate(BaseModel):
     type: str
     body: Optional[str] = None
     metadata: Optional[dict] = None
+
+
+class AudioUploadResponse(BaseModel):
+    interaction_id: int
+    status: Literal["processing"]
+
+
+class TranscriptionStatusResponse(BaseModel):
+    interaction_id: int
+    transcription_status: Optional[
+        Literal["pending", "processing", "completed", "failed", "done"]
+    ] = None
+    transcription_text: Optional[str] = None

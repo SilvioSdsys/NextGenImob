@@ -14,6 +14,23 @@ def _base_url() -> str:
 
 
 class ZAPIService:
+    def send_text(self, phone_e164: str, message: str) -> bool:
+        """Envia mensagem de texto ao número via Z-API. phone_e164 ex.: +5511999994532."""
+        phone_zapi = (phone_e164 or "").lstrip("+").replace(" ", "")
+        if not phone_zapi:
+            return False
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                resp = client.post(
+                    f"{_base_url()}/send-text",
+                    json={"phone": phone_zapi, "message": message},
+                )
+                resp.raise_for_status()
+                return True
+        except Exception as e:
+            logger.warning("zapi_send_text_failed", extra={"error": str(e)})
+            return False
+
     def send_welcome_message(
         self,
         phone_e164: str,

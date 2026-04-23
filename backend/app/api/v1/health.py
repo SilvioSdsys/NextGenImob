@@ -1,4 +1,12 @@
 """GET /health — sem autenticação."""
+
+# TODO: Vol. 6, Seção 3.1 — health check deve verificar em paralelo via asyncio.gather():
+# - PostgreSQL: SELECT 1
+# - Redis: PING
+# - Celery: inspect.ping() com timeout de 2s
+# - Filas: verificar tamanho das filas críticas
+# Implementar quando configurar monitoramento de produção.
+
 import logging
 import time
 from datetime import datetime, timezone

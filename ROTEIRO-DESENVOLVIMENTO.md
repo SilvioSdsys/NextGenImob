@@ -10,6 +10,7 @@ Caminho base do projeto: `C:\Projetos\nextgenimob`.
 - **PostgreSQL** rodando em `localhost:5432` (banco `nextgenimob` criado)
 - **Redis** rodando em `localhost:6379`
 - **Python 3.12+** e **Node.js 20+** instalados
+- (Recomendado) **Criar/usar venv** no `backend/` e no `gamconversao-mock/`
 
 Se quiser subir só PostgreSQL e Redis com Docker:
 
@@ -74,8 +75,11 @@ docker compose up -d nextgenimob-db nextgenimob-redis
 
 ```powershell
 cd C:\Projetos\nextgenimob\gamconversao-mock
+if (!(Test-Path ".\.venv\Scripts\Activate.ps1")) { python -m venv .venv }
+.\.venv\Scripts\Activate.ps1
+python -m pip install -U pip
 pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload
 ```
 
 - Deixe rodando.
@@ -87,8 +91,12 @@ uvicorn main:app --host 0.0.0.0 --port 8001 --reload
 
 ```powershell
 cd C:\Projetos\nextgenimob\backend
+if (!(Test-Path ".\.venv\Scripts\Activate.ps1")) { python -m venv .venv }
+.\.venv\Scripts\Activate.ps1
+python -m pip install -U pip
 pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+alembic upgrade head
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - API: `http://localhost:8000`
@@ -101,10 +109,12 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 ```powershell
 cd C:\Projetos\nextgenimob\backend
-celery -A app.workers.celery_app worker -Q roulette,notifications,default -c 4
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+celery -A app.workers.celery_app worker -Q inventory,roulette,notifications,default -c 4
 ```
 
-- Necessário só se for usar filas (ex.: roleta, notificações). Para apenas testar web (Kanban, leads), pode pular.
+- Necessário se for usar filas (ex.: roleta, notificações, **importação Excel do inventário**).
 
 ---
 
@@ -112,7 +122,7 @@ celery -A app.workers.celery_app worker -Q roulette,notifications,default -c 4
 
 ```powershell
 cd C:\Projetos\nextgenimob\web
-npm install
+if (!(Test-Path ".\node_modules")) { npm install }
 npm run dev
 ```
 
@@ -125,7 +135,7 @@ npm run dev
 
 ```powershell
 cd C:\Projetos\nextgenimob\mobile
-npm install
+if (!(Test-Path ".\node_modules")) { npm install }
 npx expo start
 ```
 
@@ -138,27 +148,36 @@ npx expo start
 
 **Terminal 1 — Mock**
 ```powershell
-cd C:\Projetos\nextgenimob\gamconversao-mock && uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+cd C:\Projetos\nextgenimob\gamconversao-mock
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload
 ```
 
 **Terminal 2 — Backend**
 ```powershell
-cd C:\Projetos\nextgenimob\backend && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+cd C:\Projetos\nextgenimob\backend
+.\.venv\Scripts\Activate.ps1
+alembic upgrade head
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 **Terminal 3 — Web**
 ```powershell
-cd C:\Projetos\nextgenimob\web && npm run dev
+cd C:\Projetos\nextgenimob\web
+npm run dev
 ```
 
 **Terminal 4 — Mobile** *(opcional)*
 ```powershell
-cd C:\Projetos\nextgenimob\mobile && npx expo start
+cd C:\Projetos\nextgenimob\mobile
+npx expo start
 ```
 
 **Terminal 5 — Celery** *(opcional)*
 ```powershell
-cd C:\Projetos\nextgenimob\backend && celery -A app.workers.celery_app worker -Q roulette,notifications,default -c 4
+cd C:\Projetos\nextgenimob\backend
+.\.venv\Scripts\Activate.ps1
+celery -A app.workers.celery_app worker -Q inventory,roulette,notifications,default -c 4
 ```
 
 ---
@@ -178,3 +197,5 @@ cd C:\Projetos\nextgenimob\backend && celery -A app.workers.celery_app worker -Q
 2. **Reiniciar backend:** sempre que alterar `backend\.env` ou lógica de CORS, pare (Ctrl+C) e suba de novo o uvicorn no Terminal 2.
 3. **Seed (primeira vez):**  
    `cd C:\Projetos\nextgenimob\backend` e depois `python ..\scripts\seed_dev.py` (se existir).
+
+4. **Se aparecer `ModuleNotFoundError` (ex.: `openpyxl`)**: quase sempre é porque o terminal não está com o venv ativo ou o `pip install -r requirements.txt` não foi executado naquele ambiente. Ative o venv e rode o `pip install` novamente.

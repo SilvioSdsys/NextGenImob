@@ -153,29 +153,74 @@ async def check_jwt(backend_ok: bool, mock_ok: bool):
         print(f"{WARN} JWT: erro ao testar: {e}")
 
 
+async def _first_development_id_from_db() -> int | None:
+    """Primeiro development_id do tenant 1 (IDs reais após seed múltiplo)."""
+    try:
+        import asyncpg
+
+        url = _get_database_url_from_env()
+        conn = await asyncpg.connect(url)
+        try:
+            return await conn.fetchval(
+                "SELECT id FROM developments WHERE tenant_id = 1 AND deleted_at IS NULL "
+                "ORDER BY id LIMIT 1"
+            )
+        finally:
+            await conn.close()
+    except Exception:
+        return None
+
+
 async def check_seed(backend_ok: bool, mock_ok: bool):
     if not backend_ok or not mock_ok:
         print(f"{WARN} Seed: pulando (backend ou mock offline)")
         return
     try:
-        async with httpx.AsyncClient(timeout=5) as c:
+        async with httpx.AsyncClient(timeout=8) as c:
             lr = await c.post(
                 "http://localhost:8001/api/v1/auth/login",
                 json={"email": "admin@nextgen.dev", "password": "admin123"},
             )
+            lr.raise_for_status()
             token = lr.json().get("access_token", "")
+            headers = {"Authorization": f"Bearer {token}"}
+
+            devs_resp = await c.get(
+                "http://localhost:8000/api/v1/developments/",
+                headers=headers,
+                params={"page_size": 20},
+            )
+            first_dev_id = None
+            if devs_resp.status_code == 200:
+                devs = devs_resp.json()
+                if isinstance(devs, list) and devs:
+                    first_dev_id = devs[0].get("id")
+            if first_dev_id is None:
+                first_dev_id = await _first_development_id_from_db()
+
             lr2 = await c.get(
                 "http://localhost:8000/api/v1/leads/",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
                 params={"page_size": 1},
             )
             data = lr2.json() if lr2.status_code == 200 else {}
             total = data.get("total", 0)
+
+        if first_dev_id:
+            print(
+                f"{OK} Seed: development(s) — primeiro id={first_dev_id} "
+                f"(use no webhook: /api/v1/leads/webhook/{first_dev_id})"
+            )
+        else:
+            print(f"{WARN} Seed: nenhum development encontrado (tenant 1)")
+            print("     → cd backend && python scripts/seed_dev.py")
+            warnings.append("no_developments")
+
         if total > 0:
             print(f"{OK} Seed: {total} leads no banco")
         else:
             print(f"{WARN} Seed: banco vazio — Kanban ficará vazio")
-            print("     → cd backend && python ../scripts/seed_dev.py")
+            print("     → cd backend && python scripts/seed_dev.py")
             warnings.append("seed_not_run")
     except Exception as e:
         print(f"{WARN} Seed: não foi possível verificar ({e})")

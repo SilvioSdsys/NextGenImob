@@ -105,14 +105,14 @@ export const STAGE_CONFIG: Record<
   LeadStage,
   { label: string; bg: string; text: string; badge: string }
 > = {
-  new: { label: "Novos", bg: "#f1f5f9", text: "#334155", badge: "#e2e8f0" },
-  contacted: { label: "Contactados", bg: "#eff6ff", text: "#1d4ed8", badge: "#dbeafe" },
-  qualified: { label: "Qualificados", bg: "#f5f3ff", text: "#6d28d9", badge: "#ede9fe" },
-  visit_scheduled: { label: "Visita Agend.", bg: "#fffbeb", text: "#b45309", badge: "#fef3c7" },
+  new: { label: "Novo", bg: "#f1f5f9", text: "#334155", badge: "#e2e8f0" },
+  contacted: { label: "Contatado", bg: "#eff6ff", text: "#1d4ed8", badge: "#dbeafe" },
+  qualified: { label: "Qualificado", bg: "#f5f3ff", text: "#6d28d9", badge: "#ede9fe" },
+  visit_scheduled: { label: "Visita Agendada", bg: "#fffbeb", text: "#b45309", badge: "#fef3c7" },
   proposal: { label: "Proposta", bg: "#fff7ed", text: "#c2410c", badge: "#ffedd5" },
   negotiating: { label: "Negociação", bg: "#fdf2f8", text: "#be185d", badge: "#fce7f3" },
-  won: { label: "Ganhos", bg: "#f0fdf4", text: "#15803d", badge: "#dcfce7" },
-  lost: { label: "Perdidos", bg: "#fef2f2", text: "#b91c1c", badge: "#fee2e2" },
+  won: { label: "Ganho", bg: "#f0fdf4", text: "#15803d", badge: "#dcfce7" },
+  lost: { label: "Perdido", bg: "#fef2f2", text: "#b91c1c", badge: "#fee2e2" },
 };
 
 export const SCORE_CONFIG: Record<ScoreLabel, { label: string; bg: string; text: string; dot: string }> = {

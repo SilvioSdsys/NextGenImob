@@ -1,10 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
-import { Building2 } from "lucide-react";
+import { Building2, Eye, EyeOff } from "lucide-react";
 import { useAuthStore } from "../../store/auth";
-
-const GAMCONVERSAO_LOGIN_URL = "http://localhost:8001/api/v1/auth/login";
+import { authApi } from "@/lib/api";
 
 interface LoginResponse {
   access_token: string;
@@ -45,6 +43,7 @@ const LOGIN_MESSAGE_KEY = "login_message";
 export function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,7 +63,7 @@ export function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const { data } = await axios.post<LoginResponse>(GAMCONVERSAO_LOGIN_URL, {
+      const { data } = await authApi.post<LoginResponse>("/auth/login", {
         email,
         password,
       });
@@ -85,11 +84,12 @@ export function LoginPage() {
       });
       navigate("/dashboard", { replace: true });
     } catch (err: unknown) {
-      const message =
-        axios.isAxiosError(err) && err.response?.data?.detail
-          ? String(err.response.data.detail)
-          : "Falha ao fazer login. Verifique email e senha.";
-      setError(message);
+      const detail =
+        (err as any)?.response?.data?.detail ??
+        (err as any)?.response?.data?.error ??
+        (err as any)?.response?.data?.message ??
+        "Email ou senha inválidos";
+      setError(typeof detail === "string" ? detail : "Email ou senha inválidos");
     } finally {
       setLoading(false);
     }
@@ -306,24 +306,48 @@ export function LoginPage() {
               <label htmlFor="password" style={labelStyle}>
                 Senha
               </label>
-              <input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoComplete="current-password"
-                style={inputStyle}
-                onFocus={(e) => {
-                  e.target.style.borderColor = "var(--color-primary-500)";
-                  e.target.style.boxShadow =
-                    "0 0 0 3px rgba(59,130,246,0.1)";
-                }}
-                onBlur={(e) => {
-                  e.target.style.borderColor = "var(--color-border)";
-                  e.target.style.boxShadow = "none";
-                }}
-              />
+              <div style={{ position: "relative" }}>
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoComplete="current-password"
+                  style={{ ...inputStyle, paddingRight: "40px" }}
+                  onFocus={(e) => {
+                    e.target.style.borderColor = "var(--color-primary-500)";
+                    e.target.style.boxShadow =
+                      "0 0 0 3px rgba(59,130,246,0.1)";
+                  }}
+                  onBlur={(e) => {
+                    e.target.style.borderColor = "var(--color-border)";
+                    e.target.style.boxShadow = "none";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((p) => !p)}
+                  tabIndex={-1}
+                  aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  style={{
+                    position: "absolute",
+                    right: "10px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    background: "none",
+                    border: "none",
+                    color: "#9ca3af",
+                    cursor: "pointer",
+                    padding: "4px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
             </div>
 
             <button

@@ -20,6 +20,7 @@ class TokenData:
     user_id: int
     role: str = "corretor"
     team_id: Optional[int] = None
+    name: Optional[str] = None  # nome do usuário (quando presente no JWT)
 
 
 def _get_public_key():
@@ -72,10 +73,19 @@ def decode_and_validate_token(token: str) -> TokenData:
             raise ValueError("sub, tenant_id ou user_id ausentes no token")
         if not isinstance(permissions, list):
             permissions = list(permissions) if permissions else []
-        role = str(payload.get("role") or "corretor")
+        raw_role = payload.get("role")
+        if isinstance(raw_role, list) and raw_role:
+            role = str(raw_role[0]).strip()
+        elif raw_role is not None:
+            role = str(raw_role).strip()
+        else:
+            role = "corretor"
         team_id = payload.get("team_id")
         if team_id is not None:
             team_id = int(team_id)
+        name = payload.get("name") or payload.get("full_name")
+        if name is not None:
+            name = str(name)
         return TokenData(
             sub=str(sub),
             tenant_id=int(tenant_id),
@@ -83,6 +93,7 @@ def decode_and_validate_token(token: str) -> TokenData:
             user_id=int(user_id),
             role=role,
             team_id=team_id,
+            name=name,
         )
     except (TypeError, ValueError) as e:
         raise HTTPException(

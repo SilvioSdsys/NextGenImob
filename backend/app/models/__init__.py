@@ -1,7 +1,11 @@
 from app.models.base import Base, BaseModel
 from app.models.tenant import Tenant, PlanEnum
-from app.models.development import Development, DevelopmentStatusEnum
-from app.models.unit import Unit, UnitTypeEnum, UnitStatusEnum
+from app.models.development import (
+    Development,
+    DevelopmentLayoutType,
+    DevelopmentStatusEnum,
+)
+from app.models.unit import Unit, UnitCategory, UnitTypeEnum, UnitStatusEnum
 from app.models.lead import (
     Lead,
     LeadSourceEnum,
@@ -28,6 +32,24 @@ from app.models.notification import (
     NotificationStatusEnum,
     PlatformEnum,
 )
+from app.models.inventory import UnitPriceHistory
+from app.models.proposal import Proposal, ProposalStatusEnum
+from app.models.visit import Visit, VisitStatusEnum, VisitLocationTypeEnum
+from app.models.billing import (
+    SubscriptionPlan,
+    TenantSubscription,
+    CreditWallet,
+    CreditTransaction,
+    SubscriptionStatusEnum,
+    CreditTypeEnum,
+)
+from app.models.ai import AILeadScore, AIModel, AttendanceAudit, SentimentAlert, SentimentEnum
+from app.models.erp import (
+    ERPSyncLog,
+    ERPSyncStatusEnum,
+    ERPTypeEnum,
+    TenantERPConfig,
+)
 
 __all__ = [
     "Base",
@@ -35,8 +57,10 @@ __all__ = [
     "Tenant",
     "PlanEnum",
     "Development",
+    "DevelopmentLayoutType",
     "DevelopmentStatusEnum",
     "Unit",
+    "UnitCategory",
     "UnitTypeEnum",
     "UnitStatusEnum",
     "Lead",
@@ -57,4 +81,25 @@ __all__ = [
     "NotificationChannelEnum",
     "NotificationStatusEnum",
     "PlatformEnum",
+    "UnitPriceHistory",
+    "Proposal",
+    "ProposalStatusEnum",
+    "Visit",
+    "VisitStatusEnum",
+    "VisitLocationTypeEnum",
+    "SubscriptionPlan",
+    "TenantSubscription",
+    "CreditWallet",
+    "CreditTransaction",
+    "SubscriptionStatusEnum",
+    "CreditTypeEnum",
+    "AILeadScore",
+    "AIModel",
+    "AttendanceAudit",
+    "SentimentAlert",
+    "SentimentEnum",
+    "TenantERPConfig",
+    "ERPSyncLog",
+    "ERPTypeEnum",
+    "ERPSyncStatusEnum",
 ]

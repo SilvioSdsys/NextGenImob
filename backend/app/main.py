@@ -4,7 +4,7 @@ import warnings
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, Query
 from fastapi.responses import JSONResponse
 
 # SlowAPI usa config_filename="" para não ler .env (evita UnicodeDecodeError no Windows).
@@ -25,18 +25,22 @@ from sqlalchemy import text
 from app.core.config import settings
 # 2. DEPOIS: módulos que dependem de settings
 from app.core.database import engine
+from app.core.inventory_ws_manager import inventory_manager
+from app.core.redis_client import aclose_redis_pool
 from app.api.v1 import api_router
 from app.api.v1 import health as health_router
+from app.api.v1.inventory_ws import handle_inventory_websocket
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    """Verifica conexões no startup."""
+    """Verifica conexões no startup; inicia e encerra InventoryConnectionManager."""
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
-    except Exception:
-        pass
+    except Exception as e:
+        logging.critical("Banco inacessível no startup: %s", e)
+        raise RuntimeError(f"Startup abortado: banco inacessível — {e}") from e
     # Aviso se a chave do GamConversao não estiver configurada (login com mock retorna 401)
     try:
         key = settings.GAMCONVERSAO_PUBLIC_KEY or ""
@@ -49,8 +53,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
     except Exception:
         pass
+    # WebSocket de inventário: Redis Pub/Sub
+    await inventory_manager.startup(settings.REDIS_URL)
     yield
-    # shutdown: nada a fechar além do que o FastAPI gerencia
+    await inventory_manager.shutdown()
+    await aclose_redis_pool()
+    await engine.dispose()
 
 
 def create_app() -> FastAPI:
@@ -129,6 +137,15 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router.router)
     app.include_router(api_router, prefix="/api/v1")
+
+    # Alias: front com VITE_WS_URL=ws://localhost:8000 usa /ws/inventory/... (sem /api/v1)
+    @app.websocket("/ws/inventory/{development_id}")
+    async def inventory_websocket_root(
+        websocket: WebSocket,
+        development_id: int,
+        token: str = Query(..., description="JWT"),
+    ):
+        await handle_inventory_websocket(websocket, development_id, token)
 
     return app
 

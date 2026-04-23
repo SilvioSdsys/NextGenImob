@@ -7,7 +7,7 @@ Monorepo do sistema imobiliário NextGen Imob.
 - **backend/** — API FastAPI 0.115 + SQLAlchemy 2.0 + Alembic + Celery 5
 - **web/** — Frontend React 18 + TypeScript + Vite + Zustand + shadcn/ui + Tailwind 3.4
 - **mobile/** — App React Native Expo SDK 51 + TypeScript + Expo Router
-- **scripts/** — Scripts Python utilitários
+- **backend/scripts/** — Scripts Python utilitários (seed, health check, etc.)
 - **docs/** — Documentação
 
 ## Pré-requisitos
@@ -55,7 +55,7 @@ celery -A app.workers.celery_app worker -Q roulette,notifications,default -c 4
 **Seed do banco (apenas uma vez)**
 ```bash
 cd backend
-python ../scripts/seed_dev.py
+python scripts/seed_dev.py
 ```
 
 **Health check**
@@ -107,8 +107,11 @@ secret = b'SEU_WEBHOOK_SECRET'
 print('X-Hub-Signature-256: sha256=' + hmac.new(secret, body, hashlib.sha256).hexdigest())
 "
 
-# 3. Enviar (substituir 1 pelo id do development criado pelo seed):
-# curl -X POST http://localhost:8000/api/v1/leads/webhook/1 \
+# 3. Enviar — NUNCA use id fixo 1; pegue o id real do banco (ex.: 13, 14, 15):
+#    psql: SELECT id, name FROM developments WHERE tenant_id = 1 ORDER BY id LIMIT 1;
+#    ou: python scripts/check_env.py (mostra "primeiro id=...")
+# DEV_ID=13   # exemplo
+# curl -X POST "http://localhost:8000/api/v1/leads/webhook/${DEV_ID}" \
 #   -H 'Content-Type: application/json' \
 #   -H 'X-Hub-Signature-256: sha256=VALOR_ACIMA' \
 #   -d '{"name":"Lead Teste","phone":"11999994532","email":"teste@email.com"}'
@@ -127,6 +130,46 @@ Para verificação completa do ambiente (PostgreSQL, Redis, mock, backend, JWT, 
 
 ```bash
 python scripts/check_env.py
+```
+
+## Módulos Implementados
+
+### Módulo 2 — Inventory & Interactive Sales
+- Espelho de vendas 2D (`/inventory/:developmentId`)
+- Reserva com SELECT FOR UPDATE (anti double-booking)
+- Calculadora financeira com PDF client-side
+- Importação de tabela de preços via Excel (`/inventory/import`)
+
+### Módulo 3 — Digital Closing
+- Upload de documentos pelo lead (`/doc-upload/:token`)
+- OCR automático via Google Vision API (modo mock disponível)
+- Geração de contrato PDF (requer LibreOffice para qualidade máxima)
+- Assinatura digital via Clicksign (modo mock disponível)
+- Análise de crédito via Serasa (modo mock por último dígito do CPF)
+
+## Dependências de Sistema (além do Node/Python)
+
+```bash
+# LibreOffice (para geração de contrato PDF de alta qualidade)
+# Ubuntu/Debian:
+sudo apt-get install -y libreoffice
+
+# macOS:
+brew install --cask libreoffice
+
+# Se não instalado, o sistema usa reportlab como fallback automaticamente
+```
+
+## Storage Local (desenvolvimento sem AWS)
+
+Para desenvolvimento sem credenciais AWS, ativar o modo de storage local:
+
+```bash
+# backend/.env:
+USE_LOCAL_STORAGE=true
+
+# Os arquivos são salvos em um diretório local (por padrão TEMP/nextgen-uploads)
+# e servidos pelo endpoint local /api/v1/_local/download/:key
 ```
 
 ## Licença

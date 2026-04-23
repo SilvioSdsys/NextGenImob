@@ -1,9 +1,10 @@
 """Modelo Lead (Intelligence Lead Engine)."""
+from __future__ import annotations
+
 import enum
 from datetime import datetime
-
 from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
 
@@ -82,3 +83,9 @@ class Lead(BaseModel):
         default=EnrichmentStatusEnum.pending
     )
     external_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    ai_score: Mapped["AILeadScore | None"] = relationship(
+        "AILeadScore",
+        back_populates="lead",
+        uselist=False,
+    )

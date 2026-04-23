@@ -22,6 +22,7 @@ class CurrentUser(BaseModel):
     role: str = "corretor"
     team_id: Optional[int] = None
     permissions: list[str] = []
+    name: Optional[str] = None  # nome do usuário (do JWT, quando presente)
 
     class Config:
         frozen = True
@@ -49,6 +50,7 @@ def get_current_user(
         role=token_data.role,
         team_id=token_data.team_id,
         permissions=token_data.permissions,
+        name=token_data.name,
     )
 
 
@@ -75,3 +77,18 @@ def require_permission(permission: str):
         return user
 
     return checker
+
+
+def require_super_admin(
+    user: CurrentUser = Depends(get_current_user),
+) -> CurrentUser:
+    """
+    Operações cross-tenant (dashboard SaaS).
+    Aceita role super_admin ou permissão explícita 'super_admin' no JWT.
+    """
+    if user.role == "super_admin" or "super_admin" in user.permissions:
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Permissão insuficiente",
+    )

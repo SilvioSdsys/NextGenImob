@@ -167,6 +167,8 @@ class WebhookService:
         raw_body: bytes,
         signature_header: Optional[str],
         content_type: str,
+        request_ip: Optional[str] = None,
+        user_agent: Optional[str] = None,
     ) -> WebhookResponse:
         """
         Orquestra: tenant → HMAC → parse → normalizar → criptografar → dedup → criar ou duplicate.
@@ -282,6 +284,33 @@ class WebhookService:
         self.db.add(lead)
         self.db.commit()
         self.db.refresh(lead)
+
+        try:
+            from app.services.lgpd_service import register_consent
+
+            src = (
+                normalized.source.value
+                if hasattr(normalized.source, "value")
+                else str(normalized.source)
+            )
+            register_consent(
+                tenant_id=tenant_id,
+                consent_type="lead_capture",
+                source=f"webhook_{src}",
+                db=self.db,
+                lead_id=int(lead.id),
+                ip_address=request_ip,
+                user_agent=user_agent,
+            )
+        except Exception:
+            logger.warning("lgpd_consent_register_failed", exc_info=True)
+
+        try:
+            from app.workers.ai_tasks import schedule_score_lead
+
+            schedule_score_lead(int(lead.id), int(tenant_id), countdown=300)
+        except Exception:
+            pass
 
         # Roleta ativa? Disparar task (fire-and-forget)
         try:

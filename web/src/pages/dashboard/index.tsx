@@ -6,8 +6,15 @@ import {
   ArrowRight,
   ArrowUpRight,
 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../store/auth";
 import { Link } from "react-router-dom";
+import { usePermission } from "@/hooks/usePermission";
+import { api } from "@/lib/api";
+import type { BillingSubscriptionResponse } from "@/types/billing";
+import { SentimentPanel } from "@/components/analytics/SentimentPanel";
+import { AttendanceScoreCard } from "@/components/analytics/AttendanceScoreCard";
+import { ForecastCard } from "@/components/analytics/ForecastCard";
 
 const METRICS = [
   {
@@ -46,6 +53,18 @@ const METRICS = [
 
 export function DashboardPage() {
   const user = useAuthStore((s) => s.user);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const canReadAnalytics = usePermission("analytics:read");
+
+  const { data: subscription } = useQuery({
+    queryKey: ["billing", "subscription"],
+    queryFn: () => api.get<BillingSubscriptionResponse>("/billing/subscription").then((r) => r.data),
+    staleTime: 120_000,
+    enabled: Boolean(accessToken),
+    retry: false,
+  });
+  const hasAnalyticsAi = subscription?.features_enabled?.includes("analytics_ai") ?? false;
+
   const hour = new Date().getHours();
   const greeting =
     hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
@@ -181,6 +200,27 @@ export function DashboardPage() {
           </div>
         ))}
       </div>
+
+      {hasAnalyticsAi && (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+            gap: "16px",
+            marginBottom: "24px",
+          }}
+        >
+          {canReadAnalytics && (
+            <>
+              <SentimentPanel period="30d" />
+              <ForecastCard period="30d" />
+            </>
+          )}
+          {user?.user_id != null && user.user_id > 0 && (
+            <AttendanceScoreCard userId={user.user_id} />
+          )}
+        </div>
+      )}
 
       <div
         style={{

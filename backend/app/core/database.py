@@ -17,6 +17,13 @@ from app.models.lead_interaction import LeadInteraction
 from app.models.unit import Unit
 from app.models.roulette import RouletteConfig, RouletteAssignment
 from app.models.notification import Notification
+from app.models.proposal import Proposal
+from app.models.document import Document
+from app.models.contract import Contract, Customer
+from app.models.credit_check import CreditCheck
+from app.models.erp import ERPSyncLog, TenantERPConfig
+from app.models.financing import FinancingDocument, FinancingProcess, FinancingTimeline
+from app.models.lgpd import ConsentLog, LGPDRequest
 
 # ContextVar para tenant_id (preenchido a partir do JWT em deps.get_current_user)
 tenant_id_ctx: contextvars.ContextVar[int | None] = contextvars.ContextVar("tenant_id", default=None)
@@ -30,6 +37,18 @@ _TENANT_SCOPED_MODELS = (
     RouletteConfig,
     RouletteAssignment,
     Notification,
+    Proposal,
+    Document,
+    Contract,
+    Customer,
+    CreditCheck,
+    TenantERPConfig,
+    ERPSyncLog,
+    FinancingProcess,
+    FinancingDocument,
+    FinancingTimeline,
+    ConsentLog,
+    LGPDRequest,
 )
 
 
@@ -104,6 +123,20 @@ async def get_db(
             raise
 
 
+async def get_db_public() -> AsyncGenerator[AsyncSession, None]:
+    """
+    Fornece AsyncSession para endpoints públicos (sem JWT).
+    Usado em POST /documents/upload-url e POST /documents/{id}/confirm.
+    """
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
 # URL síncrona para Celery (QueuePool exige driver síncrono; asyncpg não é compatível)
 _sync_url = (
     settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1).replace(
@@ -135,3 +168,9 @@ def get_sync_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+# Alias para compatibilidade com prompts/condições de integração.
+# Celery tasks e outros módulos podem importar `sync_session_factory`
+# esperando uma factory/callable que retorne uma Session síncrona.
+sync_session_factory = SessionLocal

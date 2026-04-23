@@ -3,7 +3,7 @@
 Seed de desenvolvimento — NextGen Imob.
 Cria dados mínimos para o frontend e mobile funcionarem:
   - 1 tenant (se não existir)
-  - 3 developments (empreendimentos)
+  - 3 developments multi-tipologia (Aurora vertical 2 torres, Vale Verde lotes, Parque casas)
   - 1 roulette_config por development (brokers = corretor1..4)
   - 10 leads de exemplo cobrindo todos os 8 stages do Kanban
 
@@ -14,7 +14,14 @@ NOTAS DE COMPATIBILIDADE (baseadas no retorno do Prompt 1-F):
 
 Uso:
   cd backend
-  python ../scripts/seed_dev.py
+  alembic upgrade head   # obrigatorio para colunas layout_type / block / section / category
+  python scripts/seed_dev.py
+
+  PRE-6B: o seed atualiza Enterprise (included_ai_credits=1000) e credit_wallets.ai_credits=200
+  para tenant 1. Para só corrigir billing sem rerodar demo: python scripts/pre_6b_patch_ai_credits.py
+
+  Base ja populada (developments antigos): o seed nao recria empreendimentos.
+  Para demo multi-tipologia do zero: DB vazio ou apagar developments/units do tenant 1.
 """
 import json
 import os
@@ -83,6 +90,40 @@ def has_data(db: Session, table: str) -> bool:
     ).scalar() > 0
 
 
+def seed_enterprise_ai_billing(db: Session) -> None:
+    """
+    PRE-6B / Prompt 6-A: plano Enterprise com included_ai_credits=1000 (novos ambientes + dev).
+    Wallet do tenant 1 recebe 200 créditos AI para testar inferência ML localmente.
+    """
+    db.execute(
+        text("""
+            UPDATE subscription_plans
+            SET included_ai_credits = 1000
+            WHERE name = 'Enterprise'
+        """)
+    )
+    row = db.execute(
+        text("SELECT included_ai_credits FROM subscription_plans WHERE name = 'Enterprise'")
+    ).fetchone()
+    if row:
+        print(f"  Enterprise included_ai_credits={row[0]}")
+    else:
+        print("  aviso: plano Enterprise não encontrado (rode migrations 0021+)")
+
+    db.execute(
+        text("UPDATE credit_wallets SET ai_credits = 200 WHERE tenant_id = :t"),
+        {"t": TENANT_ID},
+    )
+    w = db.execute(
+        text("SELECT ai_credits FROM credit_wallets WHERE tenant_id = :t"),
+        {"t": TENANT_ID},
+    ).fetchone()
+    if w:
+        print(f"  credit_wallets tenant {TENANT_ID} ai_credits={w[0]}")
+    else:
+        print(f"  aviso: sem credit_wallets para tenant {TENANT_ID} (0021 cria na migração)")
+
+
 def seed_tenant(db: Session) -> None:
     """Garante que o tenant 1 existe (FK de developments e leads)."""
     r = db.execute(text("SELECT id FROM tenants WHERE id = :t"), {"t": TENANT_ID}).fetchone()
@@ -101,69 +142,91 @@ def seed_tenant(db: Session) -> None:
 
 
 def seed_developments(db: Session) -> list:
-    if has_data(db, "developments"):
-        ids = [
-            r[0]
-            for r in db.execute(
-                text("SELECT id FROM developments WHERE tenant_id = :t ORDER BY id LIMIT 3"),
-                {"t": TENANT_ID},
-            ).fetchall()
-        ]
-        print(f"  developments ja existem (ids={ids})")
-        return ids
-
+    # Sempre garantir que os 3 empreendimentos de demo existam e tenham layout_type correto.
+    # Se o banco já tiver dados antigos, atualizamos layout_type e depois a seed de units faz a regeneração necessária.
     data = [
         dict(
             name="Residencial Aurora",
+            description="2 torres — demo espelho vertical multi-bloco",
             address="Av. Paulista, 1000, São Paulo, SP, 01310-100",
             city="São Paulo",
             state="SP",
             status="launched",
-            total_units=120,
+            total_units=30,
             min_entry=20.00,
             max_disc=5.00,
+            layout_type="vertical",
         ),
         dict(
-            name="Torres Verdes",
-            address="Rua das Flores, 500, Campinas, SP, 13010-050",
-            city="Campinas",
+            name="Loteamento Vale Verde",
+            description="Lotes por quadra — demo horizontal",
+            address="Estrada Municipal 450, Atibaia, SP, 12946-000",
+            city="Atibaia",
             state="SP",
-            status="pre_launch",
-            total_units=80,
+            status="launched",
+            total_units=40,
             min_entry=25.00,
             max_disc=3.00,
+            layout_type="horizontal",
         ),
         dict(
             name="Parque Horizonte",
+            description="Casas em condomínio fechado — demo horizontal",
             address="Rod. Anhanguera, km 45, Jundiaí, SP, 13201-000",
             city="Jundiaí",
             state="SP",
             status="construction",
-            total_units=200,
+            total_units=24,
             min_entry=15.00,
             max_disc=7.00,
+            layout_type="horizontal",
         ),
     ]
-    ids = []
+    ids: list[int] = []
     for d in data:
-        row = db.execute(
-            text("""
-                INSERT INTO developments
-                  (tenant_id, created_by, name, address, city, state, status,
-                   total_units, min_entry_percent, max_discount_percent)
-                VALUES
-                  (:tenant_id, :created_by, :name, :address, :city, :state, :status,
-                   :total_units, :min_entry, :max_disc)
-                RETURNING id
-            """),
-            {
-                "tenant_id": TENANT_ID,
-                "created_by": ADMIN_ID,
-                **d,
-            },
+        existing = db.execute(
+            text(
+                "SELECT id FROM developments WHERE tenant_id = :t AND name = :name"
+            ),
+            {"t": TENANT_ID, "name": d["name"]},
         ).fetchone()
-        ids.append(row[0])
-        print(f"  development '{d['name']}' (id={row[0]})")
+        if existing:
+            dev_id = existing[0]
+            # Atualiza apenas layout_type (e alguns campos básicos se quiser manter demo coerente).
+            db.execute(
+                text(
+                    """
+                    UPDATE developments
+                    SET layout_type = :layout_type
+                    WHERE id = :id AND tenant_id = :t
+                    """
+                ),
+                {"layout_type": d["layout_type"], "id": dev_id, "t": TENANT_ID},
+            )
+            ids.append(dev_id)
+            print(f"  development '{d['name']}' já existe (id={dev_id}) — layout_type={d['layout_type']}")
+        else:
+            row = db.execute(
+                text(
+                    """
+                    INSERT INTO developments
+                      (tenant_id, created_by, name, description, address, city, state, status,
+                       total_units, min_entry_percent, max_discount_percent, layout_type)
+                    VALUES
+                      (:tenant_id, :created_by, :name, :description, :address, :city, :state, :status,
+                       :total_units, :min_entry, :max_disc, :layout_type)
+                    RETURNING id
+                    """
+                ),
+                {
+                    "tenant_id": TENANT_ID,
+                    "created_by": ADMIN_ID,
+                    **d,
+                },
+            ).fetchone()
+            dev_id = row[0]
+            ids.append(dev_id)
+            print(f"  development '{d['name']}' criado (id={dev_id})")
     return ids
 
 
@@ -372,12 +435,345 @@ def seed_leads(db: Session, dev_ids: list) -> None:
         print(f"  lead '{l['name']}' (stage={l['stg']})")
 
 
+def _statuses_shuffled(n: int, n_avail: int, n_res: int, n_sold: int, n_blk: int):
+    import random
+
+    random.seed(42)
+    L = (
+        ["available"] * n_avail
+        + ["reserved"] * n_res
+        + ["sold"] * n_sold
+        + ["blocked"] * n_blk
+    )
+    assert len(L) == n, (len(L), n)
+    random.shuffle(L)
+    return L
+
+
+def seed_units(db: Session, dev_ids: list) -> list:
+    """Multi-tipologia: Aurora (2 torres), Vale Verde (lotes), Parque (casas). Idempotente."""
+    # Se existem units antigas sem os campos novos (block/section/category),
+    # precisamos regenerar por desenvolvimento de demo para o frontend mudar de layout.
+    ids: list[int] = []
+
+    from datetime import datetime, timezone, timedelta
+
+    def res_fields(status: str):
+        if status != "reserved":
+            return None, None
+        return datetime.now(timezone.utc) + timedelta(days=7), BROKER_IDS[0]
+
+    assert len(dev_ids) >= 3, "precisa de 3 developments"
+
+    # --- 1) Residencial Aurora: 2 torres × 3 andares × 5 unidades = 30 ---
+    dev_aurora = dev_ids[0]
+    aurora_units_count = (
+        db.execute(
+            text(
+                "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d"
+            ),
+            {"t": TENANT_ID, "d": dev_aurora},
+        ).scalar()
+        or 0
+    )
+    aurora_missing = db.execute(
+        text(
+            "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d AND block IS NULL"
+        ),
+        {"t": TENANT_ID, "d": dev_aurora},
+    ).scalar() or 0
+    regen_aurora = (aurora_missing > 0) or (aurora_units_count == 0)
+    if regen_aurora:
+        db.execute(
+            text("DELETE FROM units WHERE tenant_id=:t AND development_id=:d"),
+            {"t": TENANT_ID, "d": dev_aurora},
+        )
+        print(f"  regenerando units de Aurora (block faltando: {aurora_missing})")
+
+    if regen_aurora:
+        st_aurora = _statuses_shuffled(30, 20, 5, 3, 2)
+        k = 0
+        for bloco in ("A", "B"):
+            for andar in range(1, 4):
+                for letra in ("1", "2", "3", "4", "5"):
+                    status = st_aurora[k]
+                    k += 1
+                    ru, rb = res_fields(status)
+                    is_23 = letra in ("1", "2", "3")
+                    u_type = "2br" if is_23 else "3br"
+                    area = 75.0 if is_23 else 95.0
+                    base = 680000.0 if is_23 else 850000.0
+                    un = f"{bloco}{andar}{letra}"
+                    row = db.execute(
+                        text("""
+                            INSERT INTO units
+                              (tenant_id, development_id, floor, unit_number, block, section, category,
+                               type, area_m2, base_price, current_price, status, reserved_until, reserved_by)
+                            VALUES
+                              (:t, :dev_id, :floor, :un, :block, NULL, 'apartment',
+                               :typ, :area, :base, :cur, :status, :res_until, :res_by)
+                            RETURNING id
+                        """),
+                        {
+                            "t": TENANT_ID,
+                            "dev_id": dev_aurora,
+                            "floor": andar,
+                            "un": un,
+                            "block": f"Torre {bloco}",
+                            "typ": u_type,
+                            "area": area,
+                            "base": base,
+                            "cur": base,
+                            "status": status,
+                            "res_until": ru,
+                            "res_by": rb,
+                        },
+                    ).fetchone()
+                    ids.append(row[0])
+        print(f"  Aurora: 30 unidades (Torre A/B)")
+    else:
+        aurora_ids = [
+            r[0]
+            for r in db.execute(
+                text(
+                    "SELECT id FROM units WHERE tenant_id=:t AND development_id=:d ORDER BY id"
+                ),
+                {"t": TENANT_ID, "d": dev_aurora},
+            ).fetchall()
+        ]
+        ids.extend(aurora_ids)
+        print(f"  Aurora: usando units existentes ({len(aurora_ids)} unidades)")
+
+    # --- 2) Loteamento Vale Verde: 4 quadras × 10 lotes = 40 ---
+    dev_vv = dev_ids[1]
+    vv_units_count = (
+        db.execute(
+            text(
+                "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d"
+            ),
+            {"t": TENANT_ID, "d": dev_vv},
+        ).scalar()
+        or 0
+    )
+    vv_missing = db.execute(
+        text(
+            "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d AND (section IS NULL OR category <> 'lot')"
+        ),
+        {"t": TENANT_ID, "d": dev_vv},
+    ).scalar() or 0
+    regen_vv = (vv_missing > 0) or (vv_units_count == 0)
+    if regen_vv:
+        db.execute(
+            text("DELETE FROM units WHERE tenant_id=:t AND development_id=:d"),
+            {"t": TENANT_ID, "d": dev_vv},
+        )
+        print(f"  regenerando units de Vale Verde (incompatíveis: {vv_missing})")
+
+    if regen_vv:
+        st_vv = _statuses_shuffled(40, 25, 8, 5, 2)
+        k = 0
+        for quadra in range(1, 5):
+            for lote in range(1, 11):
+                status = st_vv[k]
+                k += 1
+                ru, rb = res_fields(status)
+                area = 250.0 + (lote * 10)
+                base = 180000.0 + (quadra * 20000)
+                un = f"Q{quadra}-L{lote:02d}"
+                row = db.execute(
+                    text("""
+                        INSERT INTO units
+                          (tenant_id, development_id, floor, unit_number, block, section, category,
+                           type, area_m2, base_price, current_price, status, reserved_until, reserved_by)
+                        VALUES
+                          (:t, :dev_id, 0, :un, NULL, :section, 'lot',
+                           'commercial', :area, :base, :cur, :status, :res_until, :res_by)
+                        RETURNING id
+                    """),
+                    {
+                        "t": TENANT_ID,
+                        "dev_id": dev_vv,
+                        "un": un,
+                        "section": f"Quadra {quadra}",
+                        "area": area,
+                        "base": base,
+                        "cur": base,
+                        "status": status,
+                        "res_until": ru,
+                        "res_by": rb,
+                    },
+                ).fetchone()
+                ids.append(row[0])
+        print(f"  Vale Verde: 40 lotes")
+    else:
+        vv_ids = [
+            r[0]
+            for r in db.execute(
+                text(
+                    "SELECT id FROM units WHERE tenant_id=:t AND development_id=:d ORDER BY id"
+                ),
+                {"t": TENANT_ID, "d": dev_vv},
+            ).fetchall()
+        ]
+        ids.extend(vv_ids)
+        print(f"  Vale Verde: usando units existentes ({len(vv_ids)} unidades)")
+
+    # --- 3) Parque Horizonte: 3 quadras × 8 casas = 24 ---
+    dev_ph = dev_ids[2]
+    ph_units_count = (
+        db.execute(
+            text(
+                "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d"
+            ),
+            {"t": TENANT_ID, "d": dev_ph},
+        ).scalar()
+        or 0
+    )
+    ph_missing = db.execute(
+        text(
+            "SELECT COUNT(*) FROM units WHERE tenant_id=:t AND development_id=:d AND (section IS NULL OR category <> 'house')"
+        ),
+        {"t": TENANT_ID, "d": dev_ph},
+    ).scalar() or 0
+    regen_ph = (ph_missing > 0) or (ph_units_count == 0)
+    if regen_ph:
+        db.execute(
+            text("DELETE FROM units WHERE tenant_id=:t AND development_id=:d"),
+            {"t": TENANT_ID, "d": dev_ph},
+        )
+        print(f"  regenerando units de Parque Horizonte (incompatíveis: {ph_missing})")
+
+    if regen_ph:
+        st_ph = _statuses_shuffled(24, 15, 4, 3, 2)
+        k = 0
+        for quadra in range(1, 4):
+            for casa in range(1, 9):
+                status = st_ph[k]
+                k += 1
+                ru, rb = res_fields(status)
+                area = 120.0 + (casa * 5)
+                base = 550000.0 + (quadra * 30000)
+                un = f"Q{quadra}-C{casa:02d}"
+                row = db.execute(
+                    text("""
+                        INSERT INTO units
+                          (tenant_id, development_id, floor, unit_number, block, section, category,
+                           type, area_m2, base_price, current_price, status, reserved_until, reserved_by)
+                        VALUES
+                          (:t, :dev_id, 0, :un, NULL, :section, 'house',
+                           '3br', :area, :base, :cur, :status, :res_until, :res_by)
+                        RETURNING id
+                    """),
+                    {
+                        "t": TENANT_ID,
+                        "dev_id": dev_ph,
+                        "un": un,
+                        "section": f"Quadra {quadra}",
+                        "area": area,
+                        "base": base,
+                        "cur": base,
+                        "status": status,
+                        "res_until": ru,
+                        "res_by": rb,
+                    },
+                ).fetchone()
+                ids.append(row[0])
+        print(f"  Parque Horizonte: 24 casas")
+    else:
+        ph_ids = [
+            r[0]
+            for r in db.execute(
+                text(
+                    "SELECT id FROM units WHERE tenant_id=:t AND development_id=:d ORDER BY id"
+                ),
+                {"t": TENANT_ID, "d": dev_ph},
+            ).fetchall()
+        ]
+        ids.extend(ph_ids)
+        print(f"  Parque Horizonte: usando units existentes ({len(ph_ids)} unidades)")
+
+    return ids
+
+
+def seed_proposals(db: Session, unit_ids: list, lead_ids: list) -> None:
+    """Insere 2 propostas (approved, pending_approval). Idempotente."""
+    if has_data(db, "proposals"):
+        print("  proposals ja existem")
+        return
+
+    if len(unit_ids) < 2 or len(lead_ids) < 2:
+        print("  skip proposals (precisa de ao menos 2 units e 2 leads)")
+        return
+
+    from decimal import Decimal
+    # Proposta 1: aprovada
+    db.execute(
+        text("""
+            INSERT INTO proposals
+              (tenant_id, lead_id, unit_id, broker_id, entry_value, entry_percent,
+               monthly_installments, monthly_value, balloon_schedule, keys_value,
+               total_value, discount_value, discount_percent, status, created_by)
+            VALUES
+              (:t, :lead_id, :unit_id, :broker_id, :entry_value, :entry_percent,
+               :monthly_installments, :monthly_value, '[]', :keys_value,
+               :total_value, :discount_value, :discount_percent, 'approved', :c)
+        """),
+        {
+            "t": TENANT_ID,
+            "lead_id": lead_ids[0],
+            "unit_id": unit_ids[0],
+            "broker_id": BROKER_IDS[0],
+            "entry_value": Decimal("50000.00"),
+            "entry_percent": Decimal("20.00"),
+            "monthly_installments": 240,
+            "monthly_value": Decimal("3500.00"),
+            "keys_value": Decimal("12000.00"),
+            "total_value": Decimal("450000.00"),
+            "discount_value": Decimal("5000.00"),
+            "discount_percent": Decimal("1.10"),
+            "c": ADMIN_ID,
+        },
+    )
+    # Proposta 2: pendente aprovação
+    db.execute(
+        text("""
+            INSERT INTO proposals
+              (tenant_id, lead_id, unit_id, broker_id, entry_value, entry_percent,
+               monthly_installments, monthly_value, balloon_schedule, keys_value,
+               total_value, discount_value, discount_percent, status, created_by)
+            VALUES
+              (:t, :lead_id, :unit_id, :broker_id, :entry_value, :entry_percent,
+               :monthly_installments, :monthly_value, '[]', :keys_value,
+               :total_value, :discount_value, :discount_percent, 'pending_approval', :c)
+        """),
+        {
+            "t": TENANT_ID,
+            "lead_id": lead_ids[1],
+            "unit_id": unit_ids[1],
+            "broker_id": BROKER_IDS[1],
+            "entry_value": Decimal("60000.00"),
+            "entry_percent": Decimal("22.00"),
+            "monthly_installments": 180,
+            "monthly_value": Decimal("4200.00"),
+            "keys_value": Decimal("15000.00"),
+            "total_value": Decimal("520000.00"),
+            "discount_value": Decimal("8000.00"),
+            "discount_percent": Decimal("1.54"),
+            "c": ADMIN_ID,
+        },
+    )
+    print("  proposals criadas (1 approved, 1 pending_approval)")
+
+
 def main():
     print("\nNextGen Imob — Seed de Desenvolvimento\n")
     with SyncSession() as db:
         try:
             print("Tenant...")
             seed_tenant(db)
+
+            print("\nBilling AI (Enterprise + wallet dev, PRE-6B)...")
+            seed_enterprise_ai_billing(db)
 
             print("\nDevelopments...")
             dev_ids = seed_developments(db)
@@ -388,17 +784,31 @@ def main():
             print("\nLeads de exemplo...")
             seed_leads(db, dev_ids)
 
+            lead_ids = [
+                r[0]
+                for r in db.execute(
+                    text("SELECT id FROM leads WHERE tenant_id = :t ORDER BY id LIMIT 5"),
+                    {"t": TENANT_ID},
+                ).fetchall()
+            ]
+
+            print("\nUnits...")
+            unit_ids = seed_units(db, dev_ids)
+
+            print("\nProposals...")
+            seed_proposals(db, unit_ids, lead_ids)
+
             db.commit()
             print("""
 Seed concluido!
 
 Credenciais (GamConversao Mock em :8001):
-   admin@nextgen.dev     / admin123    → admin
-   gerente@nextgen.dev   / gerente123  → manager
-   corretor1@nextgen.dev / corretor123 → broker (user_id=3)
-   corretor2@nextgen.dev / corretor123 → broker (user_id=4)
-   corretor3@nextgen.dev / corretor123 → broker (user_id=5)
-   corretor4@nextgen.dev / corretor123 → broker (user_id=6)
+   admin@nextgen.dev     / admin123    -> admin
+   gerente@nextgen.dev   / gerente123  -> manager
+   corretor1@nextgen.dev / corretor123 -> broker (user_id=3)
+   corretor2@nextgen.dev / corretor123 -> broker (user_id=4)
+   corretor3@nextgen.dev / corretor123 -> broker (user_id=5)
+   corretor4@nextgen.dev / corretor123 -> broker (user_id=6)
 
 URLs:
    Backend API:  http://localhost:8000/api/v1

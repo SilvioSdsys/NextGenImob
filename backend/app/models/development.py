@@ -1,9 +1,11 @@
 """Modelo Development (empreendimento)."""
+from __future__ import annotations
+
 import enum
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Date, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Date, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import BaseModel
@@ -15,6 +17,14 @@ class DevelopmentStatusEnum(str, enum.Enum):
     launched = "launched"
     construction = "construction"
     delivered = "delivered"
+
+
+class DevelopmentLayoutType(str, enum.Enum):
+    """Organização do espelho de vendas."""
+
+    vertical = "vertical"  # edifício — andar → unidade
+    horizontal = "horizontal"  # loteamento/casas — quadra → lote/casa
+    mixed = "mixed"  # comercial — grade simples / plantas livres
 
 
 class Development(BaseModel):
@@ -38,3 +48,13 @@ class Development(BaseModel):
     cover_image_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     min_entry_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=20.00)
     max_discount_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=5.00)
+    layout_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=DevelopmentLayoutType.vertical.value,
+        comment="vertical | horizontal | mixed",
+    )
+
+    units: Mapped[list["Unit"]] = relationship(
+        "Unit", back_populates="development", lazy="selectin"
+    )

@@ -1,13 +1,21 @@
 """LeadService: lógica de negócio e RBAC para leads (AsyncSession)."""
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha1
+from time import monotonic
 from typing import Optional
 
+import httpx
+from fastapi import HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.models.ai import SentimentAlert
 from app.models.lead import Lead, LeadStageEnum, LeadSourceEnum
-from app.models.lead_interaction import LeadInteraction, InteractionTypeEnum
+from app.models.lead_interaction import LeadInteraction, InteractionTypeEnum, TranscriptionStatusEnum
+from app.services.storage_service import upload_bytes
 from app.schemas.lead import (
     LeadCreate,
     LeadUpdate,
@@ -26,6 +34,91 @@ from app.core.rbac import CurrentUser
 from app.core.database import get_tenant_id
 from app.core.audit import audit_log
 
+_OWNER_MAP_CACHE_TTL_SECONDS = 60.0
+_owner_map_cache: dict[tuple[int, str], tuple[float, dict[int, str]]] = {}
+
+
+def _normalize_gam_users_url() -> str:
+    raw = (settings.GAMCONVERSAO_URL or "").strip().rstrip("/")
+    if not raw:
+        raw = "http://localhost:8001"
+    if raw.endswith("/api/v1"):
+        return f"{raw}/users"
+    return f"{raw}/api/v1/users"
+
+
+async def _fetch_owner_name_map(tenant_id: int, token: str | None) -> dict[int, str]:
+    """Busca nomes de usuários no GamConversao com cache best-effort (TTL 60s)."""
+    if not token:
+        return {}
+    token_hash = sha1(token.encode("utf-8")).hexdigest()[:16]
+    cache_key = (tenant_id, token_hash)
+    now = monotonic()
+    cached = _owner_map_cache.get(cache_key)
+    if cached and cached[0] > now:
+        return cached[1]
+
+    user_map: dict[int, str] = {}
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            res = await client.get(
+                _normalize_gam_users_url(),
+                headers={"Authorization": f"Bearer {token}"},
+                params={"page_size": 500},
+            )
+        if res.status_code == 200:
+            payload = res.json()
+            users = payload.get("items", []) if isinstance(payload, dict) else payload
+            if isinstance(users, list):
+                for u in users:
+                    if not isinstance(u, dict):
+                        continue
+                    uid = u.get("id")
+                    name = (u.get("full_name") or u.get("name") or "").strip()
+                    if isinstance(uid, int) and name:
+                        user_map[uid] = name
+    except Exception:
+        # Falha em serviço externo nunca pode quebrar listagem de leads.
+        user_map = {}
+
+    _owner_map_cache[cache_key] = (now + _OWNER_MAP_CACHE_TTL_SECONDS, user_map)
+    return user_map
+
+
+def _normalize_role(user: CurrentUser) -> str:
+    """Role em minúsculas para comparação estável (JWT pode variar em caixa ou formato)."""
+    r = (user.role or "").strip().lower()
+    return r if r else "corretor"
+
+
+def _apply_lead_visibility_rbac(query, user: CurrentUser):
+    """
+    Visibilidade de leads por papel (sempre no service):
+    - broker / corretor: apenas leads onde owner_id == user.user_id
+    - manager / gerente: todo o tenant (sem modelo User no MVP; equipe futura)
+    - admin / super_admin: todo o tenant
+    """
+    tenant_id = get_tenant_id() or user.tenant_id
+    query = query.where(Lead.tenant_id == tenant_id, Lead.deleted_at.is_(None))
+    role = _normalize_role(user)
+    if role in ("corretor", "broker"):
+        query = query.where(Lead.owner_id == user.user_id)
+    return query
+
+
+def _may_use_owner_id_query_param(user: CurrentUser) -> bool:
+    """Corretor nunca pode filtrar por outro owner_id (nem sobrescrever o RBAC)."""
+    role = _normalize_role(user)
+    if role in ("corretor", "broker"):
+        return False
+    if role in ("admin", "super_admin", "manager", "gerente"):
+        return True
+    return "leads:reassign" in (user.permissions or [])
+
+
+# Alias legado usado em vários métodos
+_apply_rbac_filter = _apply_lead_visibility_rbac
+
 
 @dataclass
 class LeadFilters:
@@ -40,15 +133,6 @@ class LeadFilters:
     search: Optional[str] = None
     order_by: str = "created_at"
     order_dir: str = "desc"
-
-
-def _apply_rbac_filter(query, user: CurrentUser):
-    """Aplica filtro de visibilidade por role: corretor/broker só vê seus leads; admin/gerente vê todos."""
-    tenant_id = get_tenant_id() or user.tenant_id
-    query = query.where(Lead.tenant_id == tenant_id, Lead.deleted_at.is_(None))
-    if user.role in ("corretor", "broker"):
-        query = query.where(Lead.owner_id == user.user_id)
-    return query
 
 
 def _safe_score_label(lead: Lead) -> Optional[ScoreLabel]:
@@ -73,17 +157,24 @@ def _safe_source(lead: Lead) -> LeadSource:
 
 
 def _safe_stage(lead: Lead) -> LeadStage:
-    """Converte stage do modelo para o schema; modelo pode ter 'visiting', schema não."""
+    """Converte stage do modelo para o schema."""
     if not hasattr(lead.stage, "value"):
         return LeadStage.new
     val = lead.stage.value
     try:
         return LeadStage(val)
     except ValueError:
-        return LeadStage.visit_scheduled if val == "visiting" else LeadStage.new
+        return LeadStage.new
 
 
-def _lead_to_response(lead: Lead, email_masked: Optional[str] = None, phone_masked: Optional[str] = None) -> LeadResponse:
+def _lead_to_response(
+    lead: Lead,
+    email_masked: Optional[str] = None,
+    phone_masked: Optional[str] = None,
+    *,
+    latest_sentiment: Optional[str] = None,
+    owner_name: Optional[str] = None,
+) -> LeadResponse:
     return LeadResponse(
         id=lead.id,
         name=lead.name,
@@ -92,6 +183,7 @@ def _lead_to_response(lead: Lead, email_masked: Optional[str] = None, phone_mask
         source=_safe_source(lead),
         stage=_safe_stage(lead),
         owner_id=lead.owner_id,
+        owner_name=owner_name,
         development_id=lead.development_interest_id,
         score=lead.score,
         score_label=_safe_score_label(lead),
@@ -100,6 +192,7 @@ def _lead_to_response(lead: Lead, email_masked: Optional[str] = None, phone_mask
         investor=lead.investor or False,
         last_contact_at=lead.last_contact_at,
         created_at=lead.created_at,
+        latest_sentiment=latest_sentiment,
     )
 
 
@@ -113,16 +206,17 @@ class LeadService:
         filters: LeadFilters,
         page: int = 1,
         page_size: int = 20,
+        auth_token: str | None = None,
     ) -> PaginatedLeadsResponse:
         page_size = min(page_size, 100)
         page = max(1, page)
         q = select(Lead)
-        q = _apply_rbac_filter(q, user)
+        q = _apply_lead_visibility_rbac(q, user)
         if filters.stage:
             q = q.where(Lead.stage.in_(filters.stage))
         if filters.source:
             q = q.where(Lead.source.in_(filters.source))
-        if filters.owner_id is not None:
+        if filters.owner_id is not None and _may_use_owner_id_query_param(user):
             q = q.where(Lead.owner_id == filters.owner_id)
         if filters.development_id is not None:
             q = q.where(Lead.development_interest_id == filters.development_id)
@@ -145,7 +239,30 @@ class LeadService:
         q = q.offset((page - 1) * page_size).limit(page_size)
         result = await self.db.execute(q)
         rows = result.scalars().all()
-        items = [_lead_to_response(lead, _mask_email(None), _mask_phone(None)) for lead in rows]
+        tid = get_tenant_id() or user.tenant_id
+        latest_map: dict[int, str] = {}
+        if rows:
+            lids = [int(l.id) for l in rows]
+            sa_q = (
+                select(SentimentAlert.lead_id, SentimentAlert.sentiment, SentimentAlert.created_at)
+                .where(SentimentAlert.tenant_id == tid, SentimentAlert.lead_id.in_(lids))
+                .order_by(SentimentAlert.created_at.desc())
+            )
+            sa_res = await self.db.execute(sa_q)
+            for lid, sent, _ca in sa_res.all():
+                if int(lid) not in latest_map:
+                    latest_map[int(lid)] = sent.value if hasattr(sent, "value") else str(sent)
+        owner_map = await _fetch_owner_name_map(user.tenant_id, auth_token)
+        items = [
+            _lead_to_response(
+                lead,
+                _mask_email(None),
+                _mask_phone(None),
+                latest_sentiment=latest_map.get(int(lead.id)),
+                owner_name=owner_map.get(int(lead.owner_id)) if lead.owner_id is not None else None,
+            )
+            for lead in rows
+        ]
         pages = (total + page_size - 1) // page_size if page_size else 0
         return PaginatedLeadsResponse(
             items=items,
@@ -157,7 +274,7 @@ class LeadService:
 
     async def get_lead(self, lead_id: int, user: CurrentUser) -> Optional[LeadDetailResponse]:
         q = select(Lead).where(Lead.id == lead_id)
-        q = _apply_rbac_filter(q, user)
+        q = _apply_lead_visibility_rbac(q, user)
         result = await self.db.execute(q)
         lead = result.scalar_one_or_none()
         if not lead:
@@ -180,8 +297,17 @@ class LeadService:
             )
             for i in interactions
         ]
+        tid = get_tenant_id() or user.tenant_id
+        ls_row = await self.db.execute(
+            select(SentimentAlert.sentiment)
+            .where(SentimentAlert.tenant_id == tid, SentimentAlert.lead_id == lead_id)
+            .order_by(SentimentAlert.created_at.desc())
+            .limit(1)
+        )
+        ls_one = ls_row.scalar_one_or_none()
+        latest_sent = ls_one.value if ls_one and hasattr(ls_one, "value") else None
         return LeadDetailResponse(
-            **_lead_to_response(lead).model_dump(),
+            **_lead_to_response(lead, latest_sentiment=latest_sent).model_dump(),
             notes=lead.notes,
             utm_source=lead.utm_source,
             utm_medium=lead.utm_medium,
@@ -215,6 +341,12 @@ class LeadService:
         self.db.add(lead)
         await self.db.flush()
         await self.db.refresh(lead)
+        try:
+            from app.workers.ai_tasks import schedule_score_lead
+
+            schedule_score_lead(int(lead.id), int(tenant_id), countdown=300)
+        except Exception:
+            pass
         return _lead_to_response(lead, _mask_email(data.email), _mask_phone(data.phone))
 
     async def update_lead(self, lead_id: int, data: LeadUpdate, user: CurrentUser) -> Optional[LeadResponse]:
@@ -223,8 +355,6 @@ class LeadService:
         result = await self.db.execute(q)
         lead = result.scalar_one_or_none()
         if not lead:
-            return None
-        if user.role in ("corretor", "broker") and lead.owner_id != user.user_id:
             return None
         if data.name is not None:
             lead.name = data.name
@@ -264,6 +394,12 @@ class LeadService:
         self.db.add(interaction)
         await self.db.flush()
         await self.db.refresh(lead)
+        try:
+            from app.workers.ai_tasks import schedule_score_lead
+
+            schedule_score_lead(int(lead.id), int(lead.tenant_id), countdown=10)
+        except Exception:
+            pass
         return _lead_to_response(lead)
 
     async def soft_delete(self, lead_id: int, user: CurrentUser) -> bool:
@@ -325,7 +461,12 @@ class LeadService:
         )
 
     async def reassign_lead(self, lead_id: int, new_owner_id: int, user: CurrentUser) -> Optional[LeadResponse]:
-        if "leads:reassign" not in user.permissions and user.role not in ("gerente", "admin", "super_admin"):
+        if "leads:reassign" not in user.permissions and _normalize_role(user) not in (
+            "gerente",
+            "manager",
+            "admin",
+            "super_admin",
+        ):
             return None
         q = select(Lead).where(Lead.id == lead_id)
         q = _apply_rbac_filter(q, user)
@@ -346,6 +487,65 @@ class LeadService:
         await self.db.flush()
         await self.db.refresh(lead)
         return _lead_to_response(lead)
+
+    async def create_audio_interaction(
+        self,
+        lead_id: int,
+        audio_contents: bytes,
+        audio_content_type: str,
+        audio_filename: str,
+        user: CurrentUser,
+    ) -> LeadInteraction:
+        """Upload de áudio no storage; `audio_url` guarda a chave S3/local para o worker baixar."""
+        if not settings.USE_LOCAL_STORAGE and not settings.effective_storage_bucket:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "storage_not_configured",
+                    "message": "Defina AWS_S3_BUCKET ou STORAGE_BUCKET, ou USE_LOCAL_STORAGE=true.",
+                },
+            )
+
+        q = select(Lead).where(
+            Lead.id == lead_id,
+            Lead.tenant_id == user.tenant_id,
+            Lead.deleted_at.is_(None),
+        )
+        q = _apply_rbac_filter(q, user)
+        result = await self.db.execute(q)
+        lead = result.scalar_one_or_none()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead não encontrado")
+
+        ext = audio_filename.rsplit(".", 1)[-1] if "." in audio_filename else "bin"
+        if len(ext) > 10:
+            ext = "bin"
+        tenant_id = get_tenant_id() or user.tenant_id
+        s3_key = f"audio/{tenant_id}/{lead_id}/{uuid.uuid4()}.{ext}"
+        upload_bytes(s3_key, audio_contents, content_type=audio_content_type or "application/octet-stream")
+
+        interaction = LeadInteraction(
+            tenant_id=tenant_id,
+            lead_id=lead_id,
+            user_id=user.user_id,
+            channel=InteractionTypeEnum.audio_note,
+            content=None,
+            audio_url=s3_key,
+            transcription_status=TranscriptionStatusEnum.pending,
+            transcription_text=None,
+            duration_seconds=None,
+            extra_metadata={"audio_content_type": audio_content_type},
+        )
+        self.db.add(interaction)
+        await self.db.commit()
+        await self.db.refresh(interaction)
+        try:
+            from app.workers.ai_tasks import schedule_score_lead
+
+            schedule_score_lead(int(lead_id), int(tenant_id), countdown=60)
+        except Exception:
+            pass
+        return interaction
 
 
 def get_lead_service(db: AsyncSession) -> LeadService:
